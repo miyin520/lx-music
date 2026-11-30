@@ -152,6 +152,16 @@ const WatchList = memo(({ componentId }: { componentId: string }) => {
   const [barUi, setBarUi] = useState({ height: 0, visible: false })
   const dragStart = useRef(0)
   const lastSyncedTop = useRef(0)
+  // 拖动状态：true 时列表的 onScroll 不许改写滑块位置。
+  // 双指场景（一根手指按着滑块、另一根滑动列表）下，列表仍在滚，
+  // onScroll 会把 barGeo.top 改成「列表真实位置」，而拖动仍按 dragStart + dy 计算，
+  // 两边互抢 → 松手后跳到错误位置、显示的首数也对不上。
+  const dragging = useRef(false)
+  // 记录按下滑块那一刻的绝对 Y。用 pageY 差值算位移，而不是 gesture.dy：
+  // 第二根手指按到列表上后，PanResponder 的 dy 基准会跳到多指质心，滑块会瞬间飞走。
+  const dragStartPageY = useRef(0)
+  // 拖动期间禁用列表自身滚动，避免列表惯性滚动与松手定位互相打断
+  const [scrollEnabled, setScrollEnabled] = useState(true)
 
   // 滑块高度直接按「行数」算，不依赖 contentH。
   // 之前用 contentH 计算，首次布局时 contentH 还是 0，会得到 Infinity 的高度，
@@ -163,6 +173,11 @@ const WatchList = memo(({ componentId }: { componentId: string }) => {
     }
     const visibleRows = Math.max(viewH / m.row, 1)
     const height = Math.max(viewH * Math.min(visibleRows / totalCount, 1), m.barMin)
+    // 拖动中：只补齐滑块高度/可见性，位置由手指决定，列表滚动事件不许插手
+    if (dragging.current) {
+      if (Math.abs(barUi.height - height) > 0.5 || !barUi.visible) setBarUi({ height, visible: true })
+      return
+    }
     const trackH = Math.max(viewH - height, 0)
     // windowOffset 是当前窗口内的偏移，加上窗口起点才是歌曲在总歌单里的位置
     const globalOffset = listWin.start * m.row + windowOffset
@@ -211,6 +226,14 @@ const WatchList = memo(({ componentId }: { componentId: string }) => {
   const latest = useRef({ totalCount, jumpToIndex })
   latest.current = { totalCount, jumpToIndex }
 
+  // 滑块位置比例（0–1）→ 歌曲序号（0 基）。
+  // 用 totalCount-1 做上界：滑到底正好是最后一首，不会出现「第 N+1 首」这种越界显示，
+  // 也让提示里的序号与松手后真正跳到的位置完全一致。
+  const ratioToIndex = (ratio: number) => {
+    const max = Math.max(latest.current.totalCount - 1, 0)
+    return Math.min(Math.max(Math.round(ratio * max), 0), max)
+  }
+
   const pan = useRef(PanResponder.create({
     // Capture 阶段就抢：手指可能先落在列表上再滑到滑块，
     // 不抢的话列表会先把手势吃掉，表现为"拖动条没反应"
@@ -222,24 +245,37 @@ const WatchList = memo(({ componentId }: { componentId: string }) => {
     onPanResponderTerminationRequest: () => false,
     onPanResponderGrant: (evt) => {
       const { trackH, height } = barGeo.current
+      dragging.current = true
+      // 双指并发：先把列表自身滚动锁住，另一根手指就不会再把列表拖走，
+      // 松手定位也就不会被惯性打断
+      setScrollEnabled(false)
       const y = evt.nativeEvent.locationY
       // 点在轨道空白处：先把滑块移过去，再从这个位置开始拖
       if (trackH > 0 && y >= 0) {
         const target = Math.min(Math.max(y - height / 2, 0), trackH)
         barGeo.current.top = target
         barTop.setValue(target)
+        lastSyncedTop.current = target
       }
       dragStart.current = barGeo.current.top
+      // 记住按下的绝对 Y：后面所有位移都基于「这一根手指」，多指不会污染基准
+      dragStartPageY.current = evt.nativeEvent.pageY
       lastTipIndex.current = -1
-      setDragTip(Math.floor((barGeo.current.top / Math.max(barGeo.current.trackH, 1)) * latest.current.totalCount))
+      const index = ratioToIndex(barGeo.current.top / Math.max(barGeo.current.trackH, 1))
+      lastTipIndex.current = index
+      setDragTip(index)
     },
-    onPanResponderMove: (_evt, gesture) => {
+    onPanResponderMove: (evt) => {
       const { trackH } = barGeo.current
       if (trackH <= 0) return
-      const top = Math.min(Math.max(dragStart.current + gesture.dy, 0), trackH)
+      // 用 pageY 差值，不用 gesture.dy：
+      // 第二根手指按住列表后，PanResponder 的 dy 会按多指质心重算，滑块会突然跳走
+      const dy = evt.nativeEvent.pageY - dragStartPageY.current
+      const top = Math.min(Math.max(dragStart.current + dy, 0), trackH)
       barGeo.current.top = top
       barTop.setValue(top)
-      const index = Math.floor((top / trackH) * latest.current.totalCount)
+      lastSyncedTop.current = top
+      const index = ratioToIndex(top / trackH)
       if (index != lastTipIndex.current) {
         lastTipIndex.current = index
         setDragTip(index)
@@ -247,12 +283,17 @@ const WatchList = memo(({ componentId }: { componentId: string }) => {
     },
     onPanResponderRelease: () => {
       const { trackH } = barGeo.current
+      const index = ratioToIndex(trackH > 0 ? barGeo.current.top / trackH : 0)
       setDragTip(null)
-      if (trackH > 0 && latest.current.totalCount) {
-        jumpToRef.current(Math.floor((barGeo.current.top / trackH) * latest.current.totalCount))
-      }
+      dragging.current = false
+      setScrollEnabled(true)
+      if (trackH > 0 && latest.current.totalCount) jumpToRef.current(index)
     },
-    onPanResponderTerminate: () => { setDragTip(null) },
+    onPanResponderTerminate: () => {
+      setDragTip(null)
+      dragging.current = false
+      setScrollEnabled(true)
+    },
   })).current
 
   useEffect(() => { setListWin({ start: 0, end: WINDOW_SIZE }) }, [activeListId, keyword])
@@ -441,6 +482,8 @@ const WatchList = memo(({ componentId }: { componentId: string }) => {
           windowSize={3}
           removeClippedSubviews
           showsVerticalScrollIndicator={false}
+          // 拖滑块期间锁住列表滚动：双指时另一根手指不能再把列表拖走
+          scrollEnabled={scrollEnabled}
           onEndReachedThreshold={0.8}
           onEndReached={() => {
             // 快到底时把窗口往后挪一屏，保持内存占用稳定

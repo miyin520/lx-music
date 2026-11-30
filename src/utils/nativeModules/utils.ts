@@ -33,6 +33,20 @@ export const setFullscreen = (enabled: boolean): void => {
   }
 }
 
+/**
+ * 底部手势条 / 导航栏高度（dp，同步）。读不到返回 0。
+ */
+export const getNavigationBarInset = (): number => {
+  try {
+    const fn = UtilsModule?.getNavigationBarInset as undefined | (() => number)
+    if (typeof fn != 'function') return 0
+    const v = Number(fn())
+    return Number.isFinite(v) && v > 0 ? v : 0
+  } catch (err) {
+    return 0
+  }
+}
+
 export const getSupportedAbis = UtilsModule.getSupportedAbis
 export const restartApp = UtilsModule.restartApp
 

@@ -30,7 +30,7 @@ const SettingWatchFullscreen = () => {
   }
   const handleSlidingComplete: SliderProps['onSlidingComplete'] = (value) => {
     setSliding(false)
-    const next = Math.min(Math.max(Math.trunc(value), 3), 10)
+    const next = Math.min(Math.max(Math.trunc(value), 1), 10)
     setSliderValue(next)
     if (next != timeout) updateSetting({ 'playDetail.watchFullscreenLyricTimeout': next })
   }
@@ -41,7 +41,6 @@ const SettingWatchFullscreen = () => {
         check={enabled}
         label={t('play_detail_setting_watch_fullscreen')}
         onChange={(check) => { updateSetting({ 'playDetail.isWatchFullscreenLyric': check }) }}
-        need
       />
       { enabled
         ? (
@@ -50,7 +49,7 @@ const SettingWatchFullscreen = () => {
               <View style={styles.content}>
                 <Text style={styles.label} color={theme['c-font-label']}>{isSliding ? sliderValue : timeout}</Text>
                 <Slider
-                  minimumValue={3}
+                  minimumValue={1}
                   maximumValue={10}
                   step={1}
                   value={timeout}

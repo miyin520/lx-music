@@ -130,6 +130,30 @@ public class UtilsModule extends ReactContextBaseJavaModule {
     }
   }
 
+  /**
+   * 底部手势条 / 导航栏高度（dp）。
+   * 用 WindowInsetsCompat 读，比「屏幕高 − 窗口高」可靠（后者在 edge-to-edge 下恒为 0，
+   * 结果就是播放页最下面一行被系统条压住）。
+   */
+  @ReactMethod(isBlockingSynchronousMethod = true)
+  public double getNavigationBarInset() {
+    try {
+      if (Build.VERSION.SDK_INT < 23) return 0;
+      Activity activity = reactContext.getCurrentActivity();
+      if (activity == null) return 0;
+      android.view.View decor = activity.getWindow().getDecorView();
+      android.view.WindowInsets raw = decor.getRootWindowInsets();
+      if (raw == null) return 0;
+      WindowInsetsCompat insets = WindowInsetsCompat.toWindowInsetsCompat(raw, decor);
+      int px = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+      float density = reactContext.getResources().getDisplayMetrics().density;
+      if (density <= 0) density = 1;
+      return px / density;
+    } catch (Throwable e) {
+      return 0;
+    }
+  }
+
   /** 只在开关打开时才重设系统栏（焦点变化时用，避免无谓地动窗口） */
   public static void applyFullscreenIfEnabled(final Activity activity) {
     if (activity == null) return;

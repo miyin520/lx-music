@@ -1,7 +1,7 @@
 {
   "name": "lx-music-watch",
-  "version": "3.6.3",
-  "versionCode": 3610,
+  "version": "3.6.4",
+  "versionCode": 3640,
   "private": true,
   "scripts": {
     "dev": "react-native run-android --active-arch-only",

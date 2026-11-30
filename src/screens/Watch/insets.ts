@@ -7,7 +7,7 @@
  * 所以不能写死，必须读系统值，并留一点安全余量。
  */
 import { Dimensions, StatusBar } from 'react-native'
-import { getDisplayCornerRadius } from '@/utils/nativeModules/utils'
+import { getDisplayCornerRadius, getNavigationBarInset } from '@/utils/nativeModules/utils'
 
 export interface SystemInsets {
   top: number
@@ -38,7 +38,9 @@ export const getBottomInset = (): number => {
 
 export const getSystemInsets = (): SystemInsets => ({
   top: getStatusBarHeight(),
-  bottom: getBottomInset(),
+  // 两个来源取大的：「屏幕高 − 窗口高」在 edge-to-edge 下经常是 0，
+  // 而 WindowInsets 能拿到真实的手势条高度
+  bottom: Math.max(getBottomInset(), getNavigationBarInset()),
 })
 
 
