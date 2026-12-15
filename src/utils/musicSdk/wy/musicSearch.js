@@ -10,21 +10,14 @@ export default {
   page: 0,
   allPage: 1,
   musicSearch(str, page, limit) {
-    // const searchRequest = eapiRequest('/api/cloudsearch/pc', {
-    //   s: str,
-    //   type: 1, // 1: 单曲, 10: 专辑, 100: 歌手, 1000: 歌单, 1002: 用户, 1004: MV, 1006: 歌词, 1009: 电台, 1014: 视频
-    //   limit,
-    //   total: page == 1,
-    //   offset: limit * (page - 1),
-    // })
-    const searchRequest = eapiRequest('/api/search/song/list/page', {
-      keyword: str,
-      needCorrect: '1',
-      channel: 'typing',
-      offset: limit * (page - 1),
-      scene: 'normal',
-      total: page == 1,
+    // 原来的 /api/search/song/list/page 需要登录态，匿名请求固定返回 400「搜索结果空」，
+    // 官方版（上游）同样搜不了歌名；改回老的 cloudsearch 接口，无需登录
+    const searchRequest = eapiRequest('/api/cloudsearch/pc', {
+      s: str,
+      type: 1, // 1: 单曲, 10: 专辑, 100: 歌手, 1000: 歌单, 1002: 用户, 1004: MV, 1006: 歌词, 1009: 电台, 1014: 视频
       limit,
+      total: page == 1,
+      offset: limit * (page - 1),
     })
     return searchRequest.promise.then(({ body }) => body)
   },
@@ -39,7 +32,8 @@ export default {
     // console.log(rawList)
     if (!rawList) return []
     return rawList.map(item => {
-      item = item.baseInfo.simpleSongData
+      // 兼容两种响应：新接口包一层 baseInfo.simpleSongData，cloudsearch 直接给歌曲对象
+      if (item.baseInfo) item = item.baseInfo.simpleSongData
 
       const types = []
       const _types = {}
@@ -98,12 +92,13 @@ export default {
     return this.musicSearch(str, page, limit).then(result => {
       // console.log(result)
       if (!result || result.code !== 200) return this.search(str, page, limit, retryNum)
-      let list = this.handleResult(result.data.resources || [])
+      const resultData = result.result || {}
+      let list = this.handleResult(resultData.songs || [])
       // console.log(list)
 
       if (list == null) return this.search(str, page, limit, retryNum)
 
-      this.total = result.data.totalCount || 0
+      this.total = resultData.songCount || 0
       this.page = page
       this.allPage = Math.ceil(this.total / this.limit)
 
