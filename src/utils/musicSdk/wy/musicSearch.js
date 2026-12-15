@@ -4,20 +4,27 @@ import { sizeFormate, formatPlayTime } from '../../index'
 // import musicDetailApi from './musicDetail'
 import { eapiRequest } from './utils/index'
 
+// 新接口每次最多只返回 20 条（传 30/50/100 都只给 20），分页必须按 20 算，
+// 否则 offset 按 30 跳会每页漏掉中间 10 首
+const PAGE_SIZE = 20
+
 export default {
-  limit: 30,
+  limit: PAGE_SIZE,
   total: 0,
   page: 0,
   allPage: 1,
   musicSearch(str, page, limit) {
-    // 原来的 /api/search/song/list/page 需要登录态，匿名请求固定返回 400「搜索结果空」，
-    // 官方版（上游）同样搜不了歌名；改回老的 cloudsearch 接口，无需登录
-    const searchRequest = eapiRequest('/api/cloudsearch/pc', {
-      s: str,
-      type: 1, // 1: 单曲, 10: 专辑, 100: 歌手, 1000: 歌单, 1002: 用户, 1004: MV, 1006: 歌词, 1009: 电台, 1014: 视频
-      limit,
-      total: page == 1,
+    // 上游 12-12 的修法（ee705e81）：
+    // 旧的 /api/search/song/list/page 已被网易下线（匿名 400「搜索结果空」），
+    // 换成同族的新路径 /api/search/song/page；cloudsearch 会漏歌（#2665），也不再使用
+    const searchRequest = eapiRequest('/api/search/song/page', {
+      keyword: str,
+      needCorrect: '1',
+      channel: 'typing',
       offset: limit * (page - 1),
+      scene: 'normal',
+      total: page == 1,
+      limit,
     })
     return searchRequest.promise.then(({ body }) => body)
   },
@@ -32,8 +39,8 @@ export default {
     // console.log(rawList)
     if (!rawList) return []
     return rawList.map(item => {
-      // 兼容两种响应：新接口包一层 baseInfo.simpleSongData，cloudsearch 直接给歌曲对象
-      if (item.baseInfo) item = item.baseInfo.simpleSongData
+      // 兼容两种响应：旧接口包一层 baseInfo.simpleSongData，新接口直接是 baseInfo
+      if (item.baseInfo) item = item.baseInfo.simpleSongData ?? item.baseInfo
 
       const types = []
       const _types = {}
@@ -88,17 +95,18 @@ export default {
   },
   search(str, page = 1, limit, retryNum = 0) {
     if (++retryNum > 3) return Promise.reject(new Error('try max num'))
-    if (limit == null) limit = this.limit
+    // 网易源固定每页 20 条（接口硬上限），调用方传的 30 会与返回条数对不上导致翻页漏歌
+    limit = PAGE_SIZE
     return this.musicSearch(str, page, limit).then(result => {
       // console.log(result)
       if (!result || result.code !== 200) return this.search(str, page, limit, retryNum)
-      const resultData = result.result || {}
-      let list = this.handleResult(resultData.songs || [])
+      const resultData = result.data || {}
+      let list = this.handleResult(resultData.resources || [])
       // console.log(list)
 
       if (list == null) return this.search(str, page, limit, retryNum)
 
-      this.total = resultData.songCount || 0
+      this.total = resultData.totalCount || 0
       this.page = page
       this.allPage = Math.ceil(this.total / this.limit)
 
